@@ -1,0 +1,25 @@
+{
+  "name": "devops-cicd-app",
+  "version": "1.0.0",
+  "description": "Login and Signup Application with SQLite, Docker and Jenkins CI/CD",
+  "main": "backend/server.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "node backend/server.js"
+  },
+  "keywords": [
+    "nodejs",
+    "sqlite",
+    "docker",
+    "jenkins",
+    "devops"
+  ],
+  "author": "Ujwal Shetty",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "sqlite3": "^5.1.7"
+  }
+}

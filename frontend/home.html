@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Home Page</title>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <div class="container">
+
+        <h1>🎉 Welcome</h1>
+
+        <h3 id="welcomeUser"></h3>
+
+        <p>
+            You have successfully logged in.
+        </p>
+
+        <button onclick="logout()">
+            Logout
+        </button>
+
+    </div>
+
+    <script>
+
+        const username =
+            localStorage.getItem("username");
+
+        if (!username) {
+
+            window.location.href =
+                "login.html";
+
+        }
+
+        document.getElementById(
+            "welcomeUser"
+        ).innerText =
+            `Hello, ${username}`;
+
+    </script>
+
+    <script src="script.js"></script>
+
+</body>
+
+</html>

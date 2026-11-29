@@ -6,7 +6,12 @@ const db = require("../database");
 
 const router = express.Router();
 
-// Write structured application logs to Docker stdout
+/*
+ APPLICATION LOGGING FUNCTION
+ Logs events in JSON format to Docker stdout.
+ CloudWatch Agent will collect these logs.
+*/
+
 function logEvent(event, details = {}) {
   console.log(
     JSON.stringify({
@@ -20,20 +25,29 @@ function logEvent(event, details = {}) {
 /*
  SIGNUP
 */
+
 router.post("/signup", async (req, res) => {
   try {
     const { username, email, password } = req.body;
 
+    // Hash user password
     const hashedPassword = await bcrypt.hash(password, 10);
 
     db.run(
-      `INSERT INTO users (username, email, password) VALUES (?, ?, ?)`,
+      `
+      INSERT INTO users
+      (username, email, password)
+      VALUES (?, ?, ?)
+      `,
       [username, email, hashedPassword],
+
       function (err) {
         if (err) {
+          // Log failed signup
           logEvent("USER_SIGNUP", {
             username,
-            status: "FAILED"
+            status: "FAILED",
+            reason: "USER_ALREADY_EXISTS_OR_DATABASE_ERROR"
           });
 
           return res.status(400).json({
@@ -41,6 +55,7 @@ router.post("/signup", async (req, res) => {
           });
         }
 
+        // Log successful signup
         logEvent("USER_SIGNUP", {
           username,
           status: "SUCCESS"
@@ -51,7 +66,9 @@ router.post("/signup", async (req, res) => {
         });
       }
     );
+
   } catch (error) {
+    // Log application error
     logEvent("APPLICATION_ERROR", {
       operation: "USER_SIGNUP",
       status: "FAILED",
@@ -67,13 +84,20 @@ router.post("/signup", async (req, res) => {
 /*
  LOGIN
 */
+
 router.post("/login", (req, res) => {
   const { email, password } = req.body;
 
   db.get(
-    `SELECT * FROM users WHERE email = ?`,
+    `
+    SELECT * FROM users
+    WHERE email = ?
+    `,
     [email],
+
     async (err, user) => {
+
+      // Database error
       if (err) {
         logEvent("APPLICATION_ERROR", {
           operation: "USER_LOGIN",
@@ -86,6 +110,7 @@ router.post("/login", (req, res) => {
         });
       }
 
+      // User does not exist
       if (!user) {
         logEvent("USER_LOGIN", {
           status: "FAILED",
@@ -98,11 +123,13 @@ router.post("/login", (req, res) => {
       }
 
       try {
+        // Compare entered password with stored hash
         const validPassword = await bcrypt.compare(
           password,
           user.password
         );
 
+        // Incorrect password
         if (!validPassword) {
           logEvent("USER_LOGIN", {
             username: user.username,
@@ -115,6 +142,7 @@ router.post("/login", (req, res) => {
           });
         }
 
+        // Successful login
         logEvent("USER_LOGIN", {
           username: user.username,
           status: "SUCCESS"
@@ -124,6 +152,7 @@ router.post("/login", (req, res) => {
           message: "Login Successful",
           username: user.username
         });
+
       } catch (error) {
         logEvent("APPLICATION_ERROR", {
           operation: "USER_LOGIN",
@@ -142,6 +171,7 @@ router.post("/login", (req, res) => {
 /*
  LOGOUT
 */
+
 router.post("/logout", (req, res) => {
   const { username } = req.body;
 

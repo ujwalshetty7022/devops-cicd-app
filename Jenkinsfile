@@ -1,3 +1,4 @@
+
 pipeline {
     agent {
         label 'docker-agent'
@@ -24,6 +25,23 @@ pipeline {
             }
         }
 
+        // NEW STAGE: Inspect actual repository structure
+        stage('Inspect Repository') {
+            steps {
+                echo 'Inspecting application files and directories'
+
+                sh '''
+                    echo "===== ROOT DIRECTORY ====="
+                    pwd
+                    ls -la
+
+                    echo "===== ALL PROJECT FILES ====="
+                    find . -maxdepth 4 -type f \
+                        -not -path './.git/*' | sort
+                '''
+            }
+        }
+
         stage('Verify Agent and Docker') {
             steps {
                 echo "Running on Jenkins node: ${env.NODE_NAME}"
@@ -39,7 +57,15 @@ pipeline {
         stage('Test HTML') {
             steps {
                 sh '''
-                    npm exec --yes --package=html-validate -- html-validate index.html
+                    echo "Validating HTML files..."
+
+                    if [ ! -f index.html ]; then
+                        echo "ERROR: index.html not found in repository root."
+                        exit 1
+                    fi
+
+                    npm exec --yes --package=html-validate -- \
+                        html-validate index.html
                 '''
             }
         }
@@ -47,7 +73,20 @@ pipeline {
         stage('Test CSS') {
             steps {
                 sh '''
-                    npm exec --yes --package=stylelint -- stylelint --config .stylelintrc.json style.css
+                    echo "Validating CSS files..."
+
+                    if [ ! -f style.css ]; then
+                        echo "ERROR: style.css not found in repository root."
+                        exit 1
+                    fi
+
+                    if [ ! -f .stylelintrc.json ]; then
+                        echo "ERROR: .stylelintrc.json not found."
+                        exit 1
+                    fi
+
+                    npm exec --yes --package=stylelint -- \
+                        stylelint --config .stylelintrc.json style.css
                 '''
             }
         }
@@ -55,6 +94,13 @@ pipeline {
         stage('Test JavaScript') {
             steps {
                 sh '''
+                    echo "Validating JavaScript files..."
+
+                    if [ ! -f script.js ]; then
+                        echo "ERROR: script.js not found in repository root."
+                        exit 1
+                    fi
+
                     npm exec --yes --package=eslint -- eslint script.js
                 '''
             }
@@ -63,6 +109,13 @@ pipeline {
         stage('Build Docker Image') {
             steps {
                 sh '''
+                    echo "Building Docker image..."
+
+                    if [ ! -f Dockerfile ]; then
+                        echo "ERROR: Dockerfile not found in repository root."
+                        exit 1
+                    fi
+
                     docker build \
                         -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
                         -t ${DOCKER_IMAGE}:latest .

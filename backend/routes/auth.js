@@ -7,102 +7,119 @@ const db = require("../database");
 const router = express.Router();
 
 /*
- APPLICATION LOGGING FUNCTION
- Logs events in JSON format to Docker stdout.
- CloudWatch Agent will collect these logs.
+  APPLICATION LOGGING FUNCTION
+  Writes structured JSON logs to Docker stdout.
+  Your existing CloudWatch log collection forwards these logs.
 */
 
 function logEvent(event, details = {}) {
-  console.log(
-    JSON.stringify({
-      event,
-      ...details,
-      timestamp: new Date().toISOString()
-    })
-  );
+  const log = {
+    event,
+    ...details,
+    timestamp: new Date().toISOString()
+  };
+
+  console.log(JSON.stringify(log));
 }
 
 /*
- SIGNUP
+  SIGNUP
 */
 
 router.post("/signup", async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const { username, email, password } = req.body || {};
 
-    // Hash user password
+    // Validate required fields
+    if (!username || !email || !password) {
+      logEvent("SIGNUP_FAILED", {
+        reason: "MISSING_REQUIRED_FIELDS"
+      });
+
+      return res.status(400).json({
+        message: "Username, email and password are required"
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    // Hash password before saving it
     const hashedPassword = await bcrypt.hash(password, 10);
 
     db.run(
-      `
-      INSERT INTO users
-      (username, email, password)
-      VALUES (?, ?, ?)
-      `,
-      [username, email, hashedPassword],
-
+      `INSERT INTO users (username, email, password)
+       VALUES (?, ?, ?)`,
+      [username.trim(), normalizedEmail, hashedPassword],
       function (err) {
         if (err) {
-          // Log failed signup
-          logEvent("USER_SIGNUP", {
-            username,
-            status: "FAILED",
-            reason: "USER_ALREADY_EXISTS_OR_DATABASE_ERROR"
+          logEvent("SIGNUP_FAILED", {
+            reason:
+              err.code === "SQLITE_CONSTRAINT"
+                ? "USER_ALREADY_EXISTS"
+                : "DATABASE_INSERT_FAILED"
           });
 
-          return res.status(400).json({
-            message: "User already exists"
+          if (err.code === "SQLITE_CONSTRAINT") {
+            return res.status(409).json({
+              message: "User already exists"
+            });
+          }
+
+          return res.status(500).json({
+            message: "Signup failed due to a database error"
           });
         }
 
-        // Log successful signup
-        logEvent("USER_SIGNUP", {
-          username,
-          status: "SUCCESS"
+        logEvent("SIGNUP_SUCCESS", {
+          userId: this.lastID,
+          username: username.trim()
         });
 
-        res.json({
+        return res.status(201).json({
           message: "Signup Successful"
         });
       }
     );
-
   } catch (error) {
-    // Log application error
     logEvent("APPLICATION_ERROR", {
-      operation: "USER_SIGNUP",
-      status: "FAILED",
-      error: error.message
+      operation: "SIGNUP",
+      errorType: error.name || "UnknownError"
     });
 
-    res.status(500).json({
-      message: error.message
+    return res.status(500).json({
+      message: "Signup failed"
     });
   }
 });
 
 /*
- LOGIN
+  LOGIN
 */
 
 router.post("/login", (req, res) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
+
+  if (!email || !password) {
+    logEvent("LOGIN_FAILED", {
+      reason: "MISSING_REQUIRED_FIELDS"
+    });
+
+    return res.status(400).json({
+      message: "Email and password are required"
+    });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
 
   db.get(
-    `
-    SELECT * FROM users
-    WHERE email = ?
-    `,
-    [email],
-
+    `SELECT * FROM users WHERE email = ?`,
+    [normalizedEmail],
     async (err, user) => {
-
       // Database error
       if (err) {
         logEvent("APPLICATION_ERROR", {
-          operation: "USER_LOGIN",
-          status: "FAILED",
-          error: err.message
+          operation: "LOGIN",
+          errorType: "DATABASE_ERROR"
         });
 
         return res.status(500).json({
@@ -112,8 +129,7 @@ router.post("/login", (req, res) => {
 
       // User does not exist
       if (!user) {
-        logEvent("USER_LOGIN", {
-          status: "FAILED",
+        logEvent("LOGIN_FAILED", {
           reason: "INVALID_CREDENTIALS"
         });
 
@@ -123,7 +139,6 @@ router.post("/login", (req, res) => {
       }
 
       try {
-        // Compare entered password with stored hash
         const validPassword = await bcrypt.compare(
           password,
           user.password
@@ -131,9 +146,8 @@ router.post("/login", (req, res) => {
 
         // Incorrect password
         if (!validPassword) {
-          logEvent("USER_LOGIN", {
+          logEvent("LOGIN_FAILED", {
             username: user.username,
-            status: "FAILED",
             reason: "INVALID_CREDENTIALS"
           });
 
@@ -143,24 +157,22 @@ router.post("/login", (req, res) => {
         }
 
         // Successful login
-        logEvent("USER_LOGIN", {
-          username: user.username,
-          status: "SUCCESS"
-        });
-
-        res.json({
-          message: "Login Successful",
+        logEvent("LOGIN_SUCCESS", {
+          userId: user.id,
           username: user.username
         });
 
+        return res.json({
+          message: "Login Successful",
+          username: user.username
+        });
       } catch (error) {
         logEvent("APPLICATION_ERROR", {
-          operation: "USER_LOGIN",
-          status: "FAILED",
-          error: error.message
+          operation: "LOGIN",
+          errorType: error.name || "UnknownError"
         });
 
-        res.status(500).json({
+        return res.status(500).json({
           message: "Login failed"
         });
       }
@@ -169,18 +181,18 @@ router.post("/login", (req, res) => {
 });
 
 /*
- LOGOUT
+  LOGOUT
 */
 
 router.post("/logout", (req, res) => {
-  const { username } = req.body;
+  const { username } = req.body || {};
 
-  logEvent("USER_LOGOUT", {
+  logEvent("LOGOUT_REQUEST", {
     username: username || "unknown",
     status: "SUCCESS"
   });
 
-  res.json({
+  return res.json({
     message: "Logout Successful"
   });
 });

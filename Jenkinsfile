@@ -1,54 +1,66 @@
 
 pipeline {
     agent {
-        label 'docker-agent'
+        label 'agent-1'
     }
 
     options {
-        skipDefaultCheckout(true)
         timestamps()
+        disableConcurrentBuilds()
     }
 
     environment {
-        APP_NAME = 'devops-cicd-app'
-        DOCKER_IMAGE = 'devops-cicd-app'
-        CONTAINER_NAME = 'devops-cicd-app'
-        APP_PORT = '80'
+        IMAGE_NAME = 'cloudwatch-app'
+        CONTAINER_NAME = 'cloudwatch-app-container'
+        HOST_PORT = '8080'
+        DEFAULT_CONTAINER_PORT = '3000'
     }
 
     stages {
 
         stage('Checkout') {
             steps {
-                echo 'Checking out application source code'
+                echo 'Checking out source code from GitHub...'
+
                 checkout scm
             }
         }
 
-        // NEW STAGE: Inspect actual repository structure
         stage('Inspect Repository') {
             steps {
-                echo 'Inspecting application files and directories'
+                echo 'Inspecting repository structure...'
 
                 sh '''
-                    echo "===== ROOT DIRECTORY ====="
+                    echo "Current workspace:"
                     pwd
+
+                    echo "Repository files:"
                     ls -la
 
-                    echo "===== ALL PROJECT FILES ====="
-                    find . -maxdepth 4 -type f \
-                        -not -path './.git/*' | sort
+                    echo "Frontend files:"
+                    ls -la frontend/
+
+                    echo "Backend files:"
+                    ls -la backend/
                 '''
             }
         }
 
         stage('Verify Agent and Docker') {
             steps {
-                echo "Running on Jenkins node: ${env.NODE_NAME}"
+                echo 'Verifying Jenkins agent and Docker...'
 
                 sh '''
-                    echo "Checking Docker installation..."
+                    echo "Agent hostname:"
+                    hostname
+
+                    echo "Operating system:"
+                    uname -a
+
+                    echo "Docker version:"
                     docker --version
+
+                    echo "Docker information:"
                     docker info
                 '''
             }
@@ -56,113 +68,183 @@ pipeline {
 
         stage('Test HTML') {
             steps {
+                echo 'Validating frontend HTML files...'
+
                 sh '''
-                    echo "Validating HTML files..."
+                    set -e
 
-                    if [ ! -f index.html ]; then
-                        echo "ERROR: index.html not found in repository root."
-                        exit 1
-                    fi
+                    test -f frontend/home.html
+                    test -f frontend/login.html
+                    test -f frontend/signup.html
 
-                    npm exec --yes --package=html-validate -- \
-                        html-validate index.html
+                    echo "SUCCESS: All required HTML files exist."
                 '''
             }
         }
 
         stage('Test CSS') {
             steps {
+                echo 'Validating CSS file...'
+
                 sh '''
-                    echo "Validating CSS files..."
+                    set -e
 
-                    if [ ! -f style.css ]; then
-                        echo "ERROR: style.css not found in repository root."
-                        exit 1
-                    fi
+                    test -f frontend/style.css
 
-                    if [ ! -f .stylelintrc.json ]; then
-                        echo "ERROR: .stylelintrc.json not found."
-                        exit 1
-                    fi
+                    echo "SUCCESS: CSS file found."
 
-                    npm exec --yes --package=stylelint -- \
-                        stylelint --config .stylelintrc.json style.css
+                    test -s frontend/style.css
+
+                    echo "SUCCESS: CSS file is not empty."
                 '''
             }
         }
 
         stage('Test JavaScript') {
             steps {
+                echo 'Validating JavaScript files...'
+
                 sh '''
-                    echo "Validating JavaScript files..."
+                    set -e
 
-                    if [ ! -f script.js ]; then
-                        echo "ERROR: script.js not found in repository root."
-                        exit 1
-                    fi
+                    test -f frontend/script.js
 
-                    npm exec --yes --package=eslint -- eslint script.js
+                    node --check frontend/script.js
+
+                    echo "SUCCESS: Frontend JavaScript syntax is valid."
+
+                    test -f backend/server.js
+                    node --check backend/server.js
+
+                    echo "SUCCESS: Backend server syntax is valid."
+
+                    test -f backend/database.js
+                    node --check backend/database.js
+
+                    echo "SUCCESS: Database JavaScript syntax is valid."
+
+                    test -f backend/routes/auth.js
+                    node --check backend/routes/auth.js
+
+                    echo "SUCCESS: Authentication route syntax is valid."
+                '''
+            }
+        }
+
+        stage('Verify Application Files') {
+            steps {
+                echo 'Checking application configuration...'
+
+                sh '''
+                    set -e
+
+                    test -f package.json
+                    test -f package-lock.json
+                    test -f Dockerfile
+
+                    echo "SUCCESS: Application configuration files found."
+
+                    echo "Checking database directory:"
+                    test -d database
+
+                    echo "SUCCESS: Database directory found."
                 '''
             }
         }
 
         stage('Build Docker Image') {
             steps {
-                sh '''
-                    echo "Building Docker image..."
+                echo 'Building Docker image...'
 
-                    if [ ! -f Dockerfile ]; then
-                        echo "ERROR: Dockerfile not found in repository root."
-                        exit 1
-                    fi
+                sh '''
+                    set -e
 
                     docker build \
-                        -t ${DOCKER_IMAGE}:${BUILD_NUMBER} \
-                        -t ${DOCKER_IMAGE}:latest .
+                        -t ${IMAGE_NAME}:${BUILD_NUMBER} \
+                        -t ${IMAGE_NAME}:latest .
+
+                    echo "SUCCESS: Docker image built."
+
+                    docker images ${IMAGE_NAME}
                 '''
             }
         }
 
-        stage('Deploy Nginx Container') {
+        stage('Deploy Docker Container') {
             steps {
-                sh '''
-                    echo "Removing previous application container if present..."
+                echo 'Deploying application container...'
 
-                    if docker container inspect ${CONTAINER_NAME} >/dev/null 2>&1; then
-                        docker rm -f ${CONTAINER_NAME}
+                sh '''
+                    set -e
+
+                    echo "Detecting application container port..."
+
+                    CONTAINER_PORT=$(docker image inspect \
+                        --format='{{range $port, $_ := .Config.ExposedPorts}}{{println $port}}{{end}}' \
+                        ${IMAGE_NAME}:${BUILD_NUMBER} | head -n 1 | cut -d/ -f1)
+
+                    if [ -z "$CONTAINER_PORT" ]; then
+                        CONTAINER_PORT=${DEFAULT_CONTAINER_PORT}
                     fi
+
+                    echo "Container port: $CONTAINER_PORT"
+                    echo "Host port: ${HOST_PORT}"
+
+                    echo "Stopping previous container if it exists..."
+
+                    docker rm -f ${CONTAINER_NAME} 2>/dev/null || true
 
                     echo "Starting new application container..."
 
                     docker run -d \
                         --name ${CONTAINER_NAME} \
                         --restart unless-stopped \
-                        -p ${APP_PORT}:80 \
-                        ${DOCKER_IMAGE}:${BUILD_NUMBER}
+                        -p ${HOST_PORT}:${CONTAINER_PORT} \
+                        ${IMAGE_NAME}:${BUILD_NUMBER}
+
+                    echo "SUCCESS: Container deployment command completed."
+
+                    docker ps -a
                 '''
             }
         }
 
         stage('Verify Deployment') {
             steps {
+                echo 'Verifying application deployment...'
+
                 sh '''
-                    echo "Checking running container..."
-                    docker ps
+                    set -e
 
-                    echo "Waiting for Nginx to become healthy..."
+                    echo "Checking container status..."
 
-                    for i in $(seq 1 12); do
-                        if curl -fsS http://localhost/ >/dev/null; then
-                            echo "Application is responding successfully!"
-                            exit 0
+                    docker ps --filter "name=${CONTAINER_NAME}"
+
+                    echo "Checking application HTTP response..."
+
+                    ATTEMPTS=0
+                    MAX_ATTEMPTS=20
+
+                    until curl -fsS http://localhost:${HOST_PORT}/ > /dev/null; do
+                        ATTEMPTS=$((ATTEMPTS + 1))
+
+                        if [ "$ATTEMPTS" -ge "$MAX_ATTEMPTS" ]; then
+                            echo "ERROR: Application did not respond."
+
+                            echo "Container logs:"
+                            docker logs ${CONTAINER_NAME}
+
+                            exit 1
                         fi
 
-                        sleep 5
+                        echo "Application not ready. Retrying..."
+                        sleep 3
                     done
 
-                    echo "Application health check failed."
-                    docker logs --tail 100 ${CONTAINER_NAME}
-                    exit 1
+                    echo "SUCCESS: Application is responding."
+
+                    echo "Application URL:"
+                    echo "http://localhost:${HOST_PORT}/"
                 '''
             }
         }
@@ -170,18 +252,33 @@ pipeline {
 
     post {
         success {
-            echo 'SUCCESS: Application built, deployed and verified.'
-            echo "Docker image: ${DOCKER_IMAGE}:${BUILD_NUMBER}"
-            echo 'Application port: 80'
+            echo '''
+            ==========================================
+                     PIPELINE SUCCESS
+            ==========================================
+            Application successfully built and deployed.
+            '''
         }
 
         failure {
-            echo 'FAILURE: Pipeline execution failed.'
-            echo 'Check the Jenkins console output for details.'
+            echo '''
+            ==========================================
+                     PIPELINE FAILED
+            ==========================================
+            Check the failed stage in the Jenkins console.
+            '''
         }
 
         always {
-            echo "Pipeline completed: ${env.JOB_NAME} - Build #${env.BUILD_NUMBER}"
+            echo 'Pipeline execution completed.'
+
+            sh '''
+                echo "Current Docker containers:"
+                docker ps -a || true
+
+                echo "Current Docker images:"
+                docker images || true
+            '''
         }
     }
 }

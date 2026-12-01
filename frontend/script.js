@@ -46,6 +46,7 @@ async function signup() {
         window.location.href = "login.html";
 
     }
+
 }
 
 
@@ -108,7 +109,33 @@ async function login() {
 // LOGOUT FUNCTION
 // =====================
 
-function logout() {
+async function logout() {
+
+    const username =
+        localStorage.getItem("username");
+
+    try {
+
+        await fetch(
+            "/api/auth/logout",
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+                    username
+                })
+            }
+        );
+
+    } catch(error) {
+
+        console.error(error);
+
+    }
 
     localStorage.clear();
 
